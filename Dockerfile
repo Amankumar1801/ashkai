@@ -1,11 +1,11 @@
 # AshKai — single-container build. The backend serves the frontend's
 # static files itself, so this one container is the whole app.
-FROM node:20-alpine
+FROM node:24-alpine
 
 WORKDIR /app
 
 COPY backend/package.json backend/package-lock.json* ./backend/
-RUN cd backend && npm install --omit=dev
+RUN cd backend && npm ci --omit=dev
 
 COPY backend ./backend
 COPY frontend ./frontend

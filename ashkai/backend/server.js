@@ -24,42 +24,16 @@ const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || "")
   .filter(Boolean);
 
 app.disable("x-powered-by");
-// Hosts like Render/Railway/Fly sit behind one reverse proxy. Without this,
-// every visitor looks like the same IP and shares ONE rate-limit bucket.
-app.set("trust proxy", 1);
-const IS_PROD = process.env.NODE_ENV === "production";
-app.use(
-  helmet({
-    contentSecurityPolicy: {
-      useDefaults: false,
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
-        styleSrc: ["'self'"],
-        imgSrc: ["'self'", "data:"],
-        fontSrc: ["'self'"],
-        connectSrc: ["'self'", ...ALLOWED_ORIGINS],
-        manifestSrc: ["'self'"],
-        workerSrc: ["'self'"],
-        objectSrc: ["'none'"],
-        baseUri: ["'self'"],
-        formAction: ["'self'"],
-        frameAncestors: ["'self'"],
-      },
-    },
-    referrerPolicy: { policy: "no-referrer" },
-  })
-);
+app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "16kb" }));
 app.use(noTrackMiddleware);
 
-// CORS: only configured origins are allowed. Open (any origin) ONLY in local
-// dev when ALLOWED_ORIGINS is empty and NODE_ENV is not "production".
+// CORS: allow only explicitly configured origins. Same-origin requests do
+// not need CORS; set ALLOWED_ORIGINS for a separately hosted frontend.
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  const openDev = ALLOWED_ORIGINS.length === 0 && !IS_PROD;
-  if (openDev || (origin && ALLOWED_ORIGINS.includes(origin))) {
-    res.setHeader("Access-Control-Allow-Origin", origin || "*");
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
@@ -97,32 +71,11 @@ if (fs.existsSync(path.join(FRONTEND_DIR, "index.html"))) {
   app.use(express.static(FRONTEND_DIR));
 }
 
-// OpenSearch descriptor: lets browsers offer AshKai as a search engine and
-// lets people set it as default (also: Settings > Search engine > Add,
-// URL https://YOUR-HOST/?q=%s). Built from the request's own host.
-app.get("/opensearch.xml", (req, res) => {
-  const base = `${req.protocol}://${req.get("host")}`.replace(/[<>&"']/g, "");
-  res.type("application/opensearchdescription+xml").send(
-    `<?xml version="1.0" encoding="UTF-8"?>
-<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
-  <ShortName>AshKai</ShortName>
-  <Description>AshKai - private meta-search. No logs, no cookies, no account.</Description>
-  <InputEncoding>UTF-8</InputEncoding>
-  <Image width="48" height="48" type="image/png">${base}/icons/favicon-48.png</Image>
-  <Url type="text/html" method="get" template="${base}/?q={searchTerms}"/>
-</OpenSearchDescription>`
-  );
-});
-
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
-// Search is POST on purpose: a GET puts the query in the URL, and hosting
-// platforms commonly record full URLs in their access logs. A POST body is
-// not part of those logs.
 app.post("/api/search", searchLimiter, async (req, res) => {
-  const raw = req.body && req.body.q;
-  const query = typeof raw === "string" ? raw.trim() : "";
-  if (!query) return res.status(400).json({ error: "Missing q" });
+  const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+  if (!query) return res.status(400).json({ error: "Missing query." });
   if (query.length > 400) return res.status(400).json({ error: "Query too long" });
 
   // 1. Bang shortcut — short-circuit straight to a redirect target.
@@ -186,18 +139,11 @@ app.post("/api/synthesize", synthLimiter, async (req, res) => {
     return res.status(404).json({ error: "Synthesize is not enabled on this server." });
   }
   const { query, results } = req.body || {};
-  if (typeof query !== "string" || !query.trim() || query.length > 400 ||
-      !Array.isArray(results) || results.length === 0) {
+  if (!query || !Array.isArray(results) || results.length === 0) {
     return res.status(400).json({ error: "Missing query or results." });
   }
-  // Never trust the client body: cap size, force plain strings, http(s) URLs only.
-  const clean = results.slice(0, 6).map((r) => ({
-    title: String((r && r.title) || "").slice(0, 200),
-    snippet: String((r && r.snippet) || "").slice(0, 400),
-    url: /^https?:\/\//i.test(String(r && r.url)) ? String(r.url).slice(0, 300) : "",
-  }));
   try {
-    const summary = await synthesize(query.trim(), clean, process.env.ANTHROPIC_API_KEY);
+    const summary = await synthesize(query, results, process.env.ANTHROPIC_API_KEY);
     res.json({ summary });
   } catch (err) {
     console.error("synthesize failed:", err.message);

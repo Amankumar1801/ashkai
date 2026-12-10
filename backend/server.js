@@ -28,12 +28,12 @@ app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "16kb" }));
 app.use(noTrackMiddleware);
 
-// CORS: allow only configured origins in production; open in local dev
-// (when ALLOWED_ORIGINS is empty) so `npm run dev` just works.
+// CORS: allow only explicitly configured origins. Same-origin requests do
+// not need CORS; set ALLOWED_ORIGINS for a separately hosted frontend.
 app.use((req, res, next) => {
   const origin = req.headers.origin;
-  if (ALLOWED_ORIGINS.length === 0 || (origin && ALLOWED_ORIGINS.includes(origin))) {
-    res.setHeader("Access-Control-Allow-Origin", origin || "*");
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
@@ -73,9 +73,9 @@ if (fs.existsSync(path.join(FRONTEND_DIR, "index.html"))) {
 
 app.get("/api/health", (req, res) => res.json({ ok: true }));
 
-app.get("/api/search", searchLimiter, async (req, res) => {
-  const query = (req.query.q || "").toString().trim();
-  if (!query) return res.status(400).json({ error: "Missing ?q=" });
+app.post("/api/search", searchLimiter, async (req, res) => {
+  const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+  if (!query) return res.status(400).json({ error: "Missing query." });
   if (query.length > 400) return res.status(400).json({ error: "Query too long" });
 
   // 1. Bang shortcut — short-circuit straight to a redirect target.

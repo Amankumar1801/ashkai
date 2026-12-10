@@ -114,7 +114,116 @@ button { font-family: inherit; cursor: pointer; }
 .wordmark .dot { color: var(--accent); }
 .wordmark .cursor { color: var(--accent); animation: blink 1.1s step-end infinite; margin-left: 1px; }
 
-.topbar form.searchbar { flex: 1; }
+.topbar .search-wrap { flex: 1; }
+
+.search-wrap { position: relative; }
+
+.autocomplete {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  background: #000;
+  border: 1px solid var(--border-strong);
+  z-index: 20;
+  max-height: 220px;
+  overflow-y: auto;
+}
+.autocomplete-item {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--text-muted);
+  cursor: pointer;
+  border-bottom: 1px solid var(--border-soft);
+}
+.autocomplete-item:last-child { border-bottom: none; }
+.autocomplete-item:hover, .autocomplete-item.active { background: var(--accent-wash); color: var(--text); }
+.autocomplete-item .ac-label { color: var(--text-faint); font-size: 10px; text-transform: uppercase; margin-right: 6px; }
+
+/* ---------------- Custom bangs panel (hero) ---------------- */
+
+.bang-panel { max-width: 600px; margin: 18px auto 0; text-align: left; }
+.bang-toggle {
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 5px 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.bang-toggle:hover { color: var(--accent); border-color: var(--accent-soft); }
+.bang-body { margin-top: 10px; border: 1px solid var(--border); background: var(--surface); padding: 14px; }
+.bang-note { font-size: 12px; color: var(--text-faint); margin: 0 0 10px; line-height: 1.5; }
+.bang-note code { color: var(--accent); }
+.bang-form { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.bang-form input {
+  background: #000;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  padding: 7px 10px;
+}
+.bang-form input:first-child { flex: 0 0 140px; }
+.bang-form input:nth-child(2) { flex: 1; min-width: 200px; }
+.bang-form button {
+  background: var(--accent);
+  border: none;
+  color: #000;
+  font-weight: 700;
+  font-size: 11px;
+  text-transform: uppercase;
+  padding: 7px 14px;
+  font-family: var(--mono);
+}
+.bang-list { font-size: 12.5px; }
+.bang-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-soft);
+  color: var(--text-muted);
+}
+.bang-item:last-child { border-bottom: none; }
+.bang-item code { color: var(--accent); }
+.bang-item button { background: none; border: none; color: var(--text-faint); font-size: 10.5px; text-transform: uppercase; font-family: var(--mono); }
+.bang-item button:hover { color: var(--danger); }
+.bang-empty { color: var(--text-faint); font-size: 11.5px; }
+
+/* ---------------- Panic wipe / pinboard extras ---------------- */
+
+.panic-btn {
+  width: 100%;
+  margin-top: 10px;
+  background: #000;
+  border: 2px solid var(--danger);
+  color: var(--danger);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 8px 12px;
+}
+.panic-btn:hover { background: var(--danger); color: #000; }
+
+.pinboard-export-btn { margin-top: 8px; }
+
+.pin-btn {
+  background: none;
+  border: 1px solid var(--border-strong);
+  color: var(--text-faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  margin-left: 8px;
+  font-family: var(--mono);
+}
+.pin-btn:hover, .pin-btn.pinned { color: #000; background: var(--accent); border-color: var(--accent); }
 
 /* ---------------- Search box ---------------- */
 

@@ -30,6 +30,19 @@
     synthOutput: document.getElementById("synth-output"),
     vaultSwitch: document.getElementById("vault-switch"),
     vaultList: document.getElementById("vault-list"),
+    heroAutocomplete: document.getElementById("hero-autocomplete"),
+    topAutocomplete: document.getElementById("top-autocomplete"),
+    bangToggle: document.getElementById("bang-toggle"),
+    bangBody: document.getElementById("bang-body"),
+    bangForm: document.getElementById("bang-form"),
+    bangName: document.getElementById("bang-name"),
+    bangUrl: document.getElementById("bang-url"),
+    bangList: document.getElementById("bang-list"),
+    waybackSwitch: document.getElementById("wayback-switch"),
+    cloakSwitch: document.getElementById("cloak-switch"),
+    pinboardList: document.getElementById("pinboard-list"),
+    pinboardExport: document.getElementById("pinboard-export"),
+    panicBtn: document.getElementById("panic-btn"),
   };
 
   function escapeHtml(str) {
@@ -152,17 +165,88 @@
     el.topInput.value = query;
   }
 
+  /* ================================================================
+     Custom bangs — user-defined shortcuts (e.g. !mypy -> a GitHub Python
+     search). Saved only in this browser and checked here, client-side,
+     before a query is ever sent anywhere — a custom bang never touches
+     AshKai's server at all.
+     ================================================================ */
+
+  const CUSTOM_BANGS_KEY = "ashkai_custom_bangs";
+
+  function loadCustomBangs() {
+    try { return JSON.parse(localStorage.getItem(CUSTOM_BANGS_KEY) || "{}"); }
+    catch { return {}; }
+  }
+  function saveCustomBangs(map) {
+    localStorage.setItem(CUSTOM_BANGS_KEY, JSON.stringify(map));
+  }
+
+  // Returns a redirect URL if `query` matches a saved custom bang, else null.
+  function resolveCustomBang(query) {
+    const m = query.trim().match(/^!(\S+)\s+(.+)$/);
+    if (!m) return null;
+    const template = loadCustomBangs()[m[1].toLowerCase()];
+    if (!template) return null;
+    return template.replace(/\{q\}/g, encodeURIComponent(m[2].trim()));
+  }
+
+  function renderBangList() {
+    const bangs = loadCustomBangs();
+    const keys = Object.keys(bangs);
+    el.bangList.innerHTML = keys.length
+      ? keys.map((k) => `
+          <div class="bang-item">
+            <span><code>!${escapeHtml(k)}</code> &rarr; ${escapeHtml(bangs[k])}</span>
+            <button type="button" data-bang="${escapeHtml(k)}">remove</button>
+          </div>`).join("")
+      : `<div class="bang-empty">No custom bangs yet.</div>`;
+    el.bangList.querySelectorAll("button[data-bang]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const bangs = loadCustomBangs();
+        delete bangs[btn.dataset.bang];
+        saveCustomBangs(bangs);
+        renderBangList();
+      });
+    });
+  }
+
+  el.bangToggle.addEventListener("click", () => {
+    const showing = !el.bangBody.hidden;
+    el.bangBody.hidden = showing;
+    el.bangToggle.textContent = showing ? "+ custom bangs" : "\u2212 custom bangs";
+  });
+
+  el.bangForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    const name = el.bangName.value.trim().replace(/^!/, "").toLowerCase();
+    const url = el.bangUrl.value.trim();
+    if (!name || !url || !url.includes("{q}")) return;
+    const bangs = loadCustomBangs();
+    bangs[name] = url;
+    saveCustomBangs(bangs);
+    el.bangName.value = "";
+    el.bangUrl.value = "";
+    renderBangList();
+  });
+
   /* ---------------- Search submission ---------------- */
+
+  function submitFrom(inputEl) {
+    const q = inputEl.value.trim();
+    if (!q) return;
+    const bangRedirect = resolveCustomBang(q);
+    if (bangRedirect) { location.href = bangRedirect; return; }
+    runQuery(q, { pushHistory: true });
+  }
 
   el.heroForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const q = el.heroInput.value.trim();
-    if (q) runQuery(q, { pushHistory: true });
+    submitFrom(el.heroInput);
   });
   el.topForm.addEventListener("submit", (e) => {
     e.preventDefault();
-    const q = el.topInput.value.trim();
-    if (q) runQuery(q, { pushHistory: true });
+    submitFrom(el.topInput);
   });
 
   // "/" focuses the active search box, like a lot of fast reference tools —
@@ -175,12 +259,21 @@
     (el.app.hidden ? el.heroInput : el.topInput).focus();
   });
 
+  function postSearch(query) {
+    return fetch(`${API_BASE}/api/search`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ query }),
+    });
+  }
+
   async function runQuery(query, { pushHistory }) {
     showApp(query);
     if (pushHistory) {
       const url = `${location.pathname}?q=${encodeURIComponent(query)}`;
       history.pushState({ q: query }, "", url);
     }
+    if (cloakEnabled()) fireDecoyQueries();
 
     el.metaRow.textContent = "";
     el.cards.innerHTML = "";
@@ -195,7 +288,7 @@
 
     let data;
     try {
-      const res = await fetch(`${API_BASE}/api/search?q=${encodeURIComponent(query)}`);
+      const res = await postSearch(query);
       data = await res.json();
       if (!res.ok) throw new Error(data.error || `Server returned ${res.status}`);
     } catch (err) {
@@ -212,6 +305,67 @@
     renderResults(data);
     if (vaultEnabled()) addVaultEntry(query);
   }
+
+  /* ================================================================
+     Query cloaking — optional. When enabled, every real search is
+     accompanied by 2-3 randomized decoy searches sent to the same
+     engines, fire-and-forget, never rendered. From any single engine's
+     perspective, your real interest is buried in noise alongside it.
+     Honest framing: this is a real, known technique (similar in spirit
+     to the old TrackMeNot extension) — not magic. It adds noise to
+     pattern-based profiling; it does not hide or alter your real query,
+     which still goes through completely normally.
+     ================================================================ */
+
+  const CLOAK_KEY = "ashkai_cloak_enabled";
+  function cloakEnabled() { return localStorage.getItem(CLOAK_KEY) === "1"; }
+
+  const DECOY_QUERIES = [
+    "weather forecast this week", "best pasta recipe", "hiking trails near me",
+    "stock market news today", "python tutorial for beginners", "how tall is mount everest",
+    "used cars for sale", "flight prices to lisbon", "history of jazz music",
+    "how to fix a leaky faucet", "top rated noise cancelling headphones",
+    "birthday gift ideas", "learn spanish online free", "best sci-fi books",
+    "how do solar panels work", "cheap flights this weekend", "yoga poses for beginners",
+    "electric car range comparison", "sourdough bread recipe", "national parks to visit",
+  ];
+
+  function fireDecoyQueries() {
+    const count = 2 + Math.floor(Math.random() * 2); // 2 or 3
+    const used = new Set();
+    for (let i = 0; i < count; i++) {
+      let q = DECOY_QUERIES[Math.floor(Math.random() * DECOY_QUERIES.length)];
+      if (used.has(q)) continue;
+      used.add(q);
+      postSearch(q).catch(() => {});
+    }
+  }
+
+  el.cloakSwitch.addEventListener("click", () => {
+    const next = !cloakEnabled();
+    localStorage.setItem(CLOAK_KEY, next ? "1" : "0");
+    el.cloakSwitch.classList.toggle("on", next);
+    el.cloakSwitch.setAttribute("aria-pressed", String(next));
+  });
+
+  /* ---------------- Search the past (Wayback Machine toggle) ---------------- */
+
+  const WAYBACK_KEY = "ashkai_wayback_enabled";
+  function waybackEnabled() { return localStorage.getItem(WAYBACK_KEY) === "1"; }
+  // When enabled, result links open via the Wayback Machine's most-recent
+  // snapshot instead of the live page. Off by default; this is an
+  // intentional exception to "no third-party requests" since it's an
+  // explicit, opt-in click, not something that happens on every search.
+  function wrapWayback(url) {
+    if (!waybackEnabled()) return url;
+    return `https://web.archive.org/web/${url}`;
+  }
+  el.waybackSwitch.addEventListener("click", () => {
+    const next = !waybackEnabled();
+    localStorage.setItem(WAYBACK_KEY, next ? "1" : "0");
+    el.waybackSwitch.classList.toggle("on", next);
+    el.waybackSwitch.setAttribute("aria-pressed", String(next));
+  });
 
   /* ---------------- Rendering ---------------- */
 
@@ -233,7 +387,7 @@
         <div class="card wiki-card">
           ${w.thumbnail ? `<img src="${escapeHtml(w.thumbnail)}" alt="" />` : ""}
           <div>
-            <h3><a href="${escapeHtml(w.url)}" target="_blank" rel="noopener">${escapeHtml(w.title)}</a></h3>
+            <h3><a href="${escapeHtml(wrapWayback(w.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(w.title)}</a></h3>
             <p>${escapeHtml(w.extract)}</p>
           </div>
         </div>`;
@@ -248,12 +402,20 @@
       el.resultList.innerHTML = data.results.map((r) => `
         <li class="result-item">
           <div class="result-url">${escapeHtml(displayUrl(r.url))}</div>
-          <a class="result-title" href="${escapeHtml(r.url)}" target="_blank" rel="noopener">${escapeHtml(r.title)}</a>
+          <a class="result-title" href="${escapeHtml(wrapWayback(r.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(r.title)}</a>
+          <button type="button" class="pin-btn${isPinned(r.url) ? " pinned" : ""}" data-pin-url="${escapeHtml(r.url)}" data-pin-title="${escapeHtml(r.title)}" data-pin-snippet="${escapeHtml(r.snippet)}">${isPinned(r.url) ? "pinned" : "pin"}</button>
           <p class="result-snippet">${escapeHtml(r.snippet)}</p>
           <div class="result-sources" title="${escapeHtml(r.sources.join(", "))}">${r.sources.length} SRC${r.sources.length === 1 ? "" : "S"}</div>
         </li>
       `).join("");
       replayFadeIn(Array.from(el.resultList.children), 45);
+      el.resultList.querySelectorAll("button[data-pin-url]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          togglePin(btn.dataset.pinUrl, btn.dataset.pinTitle, btn.dataset.pinSnippet);
+          const pinned = btn.classList.toggle("pinned");
+          btn.textContent = pinned ? "pinned" : "pin";
+        });
+      });
     }
 
     // Ledger: exposure meter
@@ -280,7 +442,7 @@
       <div class="lens-engine">
         <div class="lens-engine-name">${escapeHtml(l.engine)}</div>
         ${l.top.length
-          ? `<ol>${l.top.map((t) => `<li><a href="${escapeHtml(t.url)}" target="_blank" rel="noopener">${escapeHtml(t.title)}</a></li>`).join("")}</ol>`
+          ? `<ol>${l.top.map((t) => `<li><a href="${escapeHtml(wrapWayback(t.url))}" target="_blank" rel="noopener noreferrer">${escapeHtml(t.title)}</a></li>`).join("")}</ol>`
           : `<div class="vault-empty">no results</div>`}
       </div>
     `).join("");
@@ -454,11 +616,220 @@
     renderVault();
   });
 
+  /* ================================================================
+     Local Pinboard — save specific results (not whole searches) with
+     your own tags. Lives only in localStorage; exportable as a JSON
+     file you own, so it's never trapped here either.
+     ================================================================ */
+
+  const PINBOARD_KEY = "ashkai_pinboard";
+
+  function loadPinboard() {
+    try { return JSON.parse(localStorage.getItem(PINBOARD_KEY) || "[]"); }
+    catch { return []; }
+  }
+  function savePinboard(list) {
+    localStorage.setItem(PINBOARD_KEY, JSON.stringify(list));
+  }
+  function isPinned(url) {
+    return loadPinboard().some((p) => p.url === url);
+  }
+  function togglePin(url, title, snippet) {
+    const list = loadPinboard();
+    const idx = list.findIndex((p) => p.url === url);
+    if (idx >= 0) list.splice(idx, 1);
+    else list.unshift({ id: crypto.randomUUID(), url, title, snippet, tags: [], ts: Date.now() });
+    savePinboard(list);
+    renderPinboard();
+  }
+  function updatePinTags(id, tagsStr) {
+    const list = loadPinboard();
+    const item = list.find((p) => p.id === id);
+    if (!item) return;
+    item.tags = tagsStr.split(",").map((t) => t.trim()).filter(Boolean);
+    savePinboard(list);
+  }
+  // Keeps any pin buttons on the currently-shown results in sync if an
+  // item gets unpinned from the Pinboard panel instead.
+  function refreshPinButtons() {
+    document.querySelectorAll(".pin-btn[data-pin-url]").forEach((btn) => {
+      const pinned = isPinned(btn.dataset.pinUrl);
+      btn.classList.toggle("pinned", pinned);
+      btn.textContent = pinned ? "pinned" : "pin";
+    });
+  }
+
+  function renderPinboard() {
+    const list = loadPinboard();
+    el.pinboardList.innerHTML = list.length
+      ? list.map((p) => `
+          <div class="pinboard-item">
+            <div class="pinboard-item-top">
+              <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(p.title)}</a>
+              <button type="button" data-unpin="${p.id}">remove</button>
+            </div>
+            <input class="pin-tag-input" data-tagfor="${p.id}" placeholder="tags, comma separated" value="${escapeHtml(p.tags.join(", "))}" />
+          </div>`).join("")
+      : `<div class="vault-empty">Nothing pinned yet — use the pin button on a result.</div>`;
+
+    el.pinboardList.querySelectorAll("button[data-unpin]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        savePinboard(loadPinboard().filter((p) => p.id !== btn.dataset.unpin));
+        renderPinboard();
+        refreshPinButtons();
+      });
+    });
+    el.pinboardList.querySelectorAll("input[data-tagfor]").forEach((input) => {
+      input.addEventListener("change", () => updatePinTags(input.dataset.tagfor, input.value));
+    });
+  }
+
+  el.pinboardExport.addEventListener("click", () => {
+    const blob = new Blob([JSON.stringify(loadPinboard(), null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "ashkai-pinboard.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  /* ---------------- Panic wipe ---------------- */
+
+  // Clears the two things that could hold anything sensitive — the vault
+  // and the pinboard — and jumps back to the homepage. Custom bangs are
+  // left alone; they're configuration, not history. Triggers from the
+  // button or by pressing Escape twice quickly (guarded so it never fires
+  // while you're just typing).
+  function panicWipe() {
+    localStorage.removeItem(VAULT_DATA_KEY);
+    localStorage.removeItem(VAULT_KEY_KEY);
+    localStorage.removeItem(VAULT_ENABLED_KEY);
+    localStorage.removeItem(PINBOARD_KEY);
+    el.vaultSwitch.classList.remove("on");
+    el.vaultSwitch.setAttribute("aria-pressed", "false");
+    renderVault();
+    renderPinboard();
+    goHome();
+  }
+  el.panicBtn.addEventListener("click", panicWipe);
+
+  let lastEscAt = 0;
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    const now = Date.now();
+    if (now - lastEscAt < 600) {
+      panicWipe();
+      lastEscAt = 0;
+    } else {
+      lastEscAt = now;
+    }
+  });
+
+  /* ================================================================
+     Local-only autocomplete — suggestions come exclusively from your own
+     encrypted vault, decrypted and filtered entirely in this browser.
+     If the vault is off or empty, there's simply nothing to suggest.
+     Every other engine's autocomplete watches your keystrokes
+     server-side; this one structurally can't.
+     ================================================================ */
+
+  let acActiveIndex = -1;
+
+  function hideAutocomplete(dropdownEl) {
+    dropdownEl.hidden = true;
+    dropdownEl.innerHTML = "";
+    acActiveIndex = -1;
+  }
+
+  function selectAutocomplete(inputEl, dropdownEl, text) {
+    inputEl.value = text;
+    hideAutocomplete(dropdownEl);
+    inputEl.closest("form").requestSubmit();
+  }
+
+  async function updateAutocomplete(inputEl, dropdownEl) {
+    const q = inputEl.value.trim().toLowerCase();
+    if (!q || !vaultEnabled()) { hideAutocomplete(dropdownEl); return; }
+
+    const list = loadVaultRaw();
+    if (!list.length) { hideAutocomplete(dropdownEl); return; }
+
+    const key = await getVaultKey();
+    const decrypted = await Promise.all(list.map(async (e) => {
+      try {
+        const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64ToBuf(e.iv) }, key, b64ToBuf(e.ct));
+        return new TextDecoder().decode(plain);
+      } catch {
+        return null;
+      }
+    }));
+
+    const matches = [...new Set(decrypted.filter(Boolean))]
+      .filter((text) => text.toLowerCase().includes(q) && text.toLowerCase() !== q)
+      .slice(0, 6);
+
+    if (!matches.length) { hideAutocomplete(dropdownEl); return; }
+
+    acActiveIndex = -1;
+    dropdownEl.innerHTML = matches.map((m) =>
+      `<div class="autocomplete-item" data-value="${escapeHtml(m)}"><span class="ac-label">vault</span>${escapeHtml(m)}</div>`
+    ).join("");
+    dropdownEl.hidden = false;
+    Array.from(dropdownEl.children).forEach((item) => {
+      item.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        selectAutocomplete(inputEl, dropdownEl, item.dataset.value);
+      });
+    });
+  }
+
+  function wireAutocomplete(inputEl, dropdownEl) {
+    inputEl.addEventListener("input", () => updateAutocomplete(inputEl, dropdownEl));
+    inputEl.addEventListener("blur", () => setTimeout(() => hideAutocomplete(dropdownEl), 120));
+    inputEl.addEventListener("keydown", (e) => {
+      if (dropdownEl.hidden) return;
+      const items = Array.from(dropdownEl.children);
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        acActiveIndex = Math.min(items.length - 1, acActiveIndex + 1);
+        items.forEach((it, i) => it.classList.toggle("active", i === acActiveIndex));
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        acActiveIndex = Math.max(0, acActiveIndex - 1);
+        items.forEach((it, i) => it.classList.toggle("active", i === acActiveIndex));
+      } else if (e.key === "Enter" && acActiveIndex >= 0) {
+        e.preventDefault();
+        selectAutocomplete(inputEl, dropdownEl, items[acActiveIndex].dataset.value);
+      } else if (e.key === "Escape") {
+        hideAutocomplete(dropdownEl);
+      }
+    });
+  }
+
+  wireAutocomplete(el.heroInput, el.heroAutocomplete);
+  wireAutocomplete(el.topInput, el.topAutocomplete);
+
   /* ---------------- Boot ---------------- */
 
   el.vaultSwitch.classList.toggle("on", vaultEnabled());
   el.vaultSwitch.setAttribute("aria-pressed", String(vaultEnabled()));
   renderVault();
+
+  el.waybackSwitch.classList.toggle("on", waybackEnabled());
+  el.waybackSwitch.setAttribute("aria-pressed", String(waybackEnabled()));
+
+  el.cloakSwitch.classList.toggle("on", cloakEnabled());
+  el.cloakSwitch.setAttribute("aria-pressed", String(cloakEnabled()));
+
+  renderBangList();
+  renderPinboard();
+
+  if ("serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    });
+  }
 
   const initialQuery = currentQueryFromUrl();
   if (initialQuery) runQuery(initialQuery, { pushHistory: false });

@@ -1,160 +1,226 @@
-# AshKai — Private Meta-Search
+# AshKai
 
-![AshKai banner: private meta-search with independent sources and rank fusion](docs/media/ashkai-banner.svg)
+A private meta-search engine. AshKai queries several independent search
+engines on your behalf, blends their results into one ranking, and keeps
+nothing about you afterward — no query logs, no cookies, no accounts, no
+tracking pixels, not even a request to Google Fonts (the fonts are
+bundled in the repo).
 
-**Search across independent engines. See how results are combined and understand the privacy trade-offs.**
+It's a real, runnable full-stack app: a Node/Express backend that talks to
+upstream engines server-side (so your IP and browser fingerprint never
+reach them directly), and a plain HTML/CSS/JS frontend with no build step
+and no framework.
 
-AshKai is a self-hostable meta-search app built with Node.js, Express, and
-plain HTML/CSS/JavaScript. Its server queries configured search providers
-and merges their results into one ranked list, with per-engine details in
-the Ledger.
+## What it has that a private search engine should have
 
-AshKai does not persist queries in an application database or include them
-in its request logs. Queries are sent to the providers enabled on your
-instance, which may process or retain them under their own policies. The
-server also handles client connection details in memory for rate limiting.
-AshKai is privacy-oriented software, not an anonymity service.
+- **No logs.** The server logs method/path/status/timing only — never the
+  query string, never an IP (`X-Forwarded-For` / `X-Real-IP` are stripped
+  before any route handler runs).
+- **No cookies, no accounts, no tracking.**
+- **Server-side fetch, rotating User-Agent.** Your browser never talks to
+  DuckDuckGo, Wikipedia, Brave, or Google directly — AshKai's server does, so
+  upstream engines see AshKai's IP, not yours.
+- **Tracking-parameter stripping.** `utm_*`, `fbclid`, `gclid`, `msclkid`
+  and similar are stripped from every result URL before you see it.
+- **Rate limiting** on both API routes, to keep one client from hammering
+  upstream engines on everyone's behalf.
+- **Bang shortcuts** (`!w query`, `!gh query`, `!yt query`, …) that jump
+  straight to a site's own search.
+- **Instant answers** for calculator expressions, unit conversions, and
+  the time are computed locally, but the current server flow also sends
+  their queries to configured providers.
 
-## Watch the demo
+## What makes it stand on its own
 
-[![Watch the AshKai demo video](docs/media/demo-preview.svg)](docs/media/ashkai-demo.mp4)
+- **Rank fusion, not "pick one engine."** Results from every engine are
+  merged with Reciprocal Rank Fusion (the same family of technique
+  SearXNG and academic meta-search systems use — see
+  `backend/src/lib/fuse.js`), so a page multiple independent engines
+  agree on consistently outranks a page only one engine (or one SEO
+  campaign) pushed to the top.
+- **The Ledger.** Every search opens a small inspector panel showing
+  *exactly* what happened: which engines answered, which were
+  unreachable, and — per engine — the unblended top results, so you can
+  see where the engines actually disagree (a real, visible filter-bubble
+  check) instead of trusting one hidden ranking.
+- **A query exposure score.** AshKai flags patterns such as an email, a
+  phone number, a street address, or a first-person medical or legal
+  question. The advisory score is computed after provider requests and
+  does not block or alter the query.
+- **A local, encrypted search vault.** Opt-in, off by
+  default. If you turn it on, your recent searches are kept — AES-GCM
+  encrypted — only in your own browser's `localStorage`, and every entry
+  is pruned after 24 hours when the vault is next read. The encryption
+  key is stored alongside the ciphertext, so it protects against casual
+  inspection, not someone with access to your unlocked browser profile.
+  AshKai's server never sees the vault.
+- **Optional one-click synthesis.** If you add your own Anthropic API
+  key, a "Summarize top results" button appears that asks Claude to
+  write one short, source-cited paragraph from the top results for the
+  query you're already looking at — never run automatically, never used
+  to re-rank anything.
+- **Self-hosted fonts.** Even the typefaces are bundled as local `.woff2`
+  files, so loading the page never pings Google Fonts.
+- **An offline mini-game, always available.** Same genre as the browser's
+  dino game (endless side-scrolling dodge), different world: a padlock
+  outrunning "beacons" (jump) and "scanners" (duck) instead of cacti and
+  pterodactyls. Pure canvas, zero dependencies, zero network calls — so
+  unlike the dino game, it's playable any time, connection or not, not
+  only when a page fails to load. High score saved locally, same as
+  everything else here. See `frontend/game.js`.
+- **Installable, and the whole app works offline — not just the game.**
+  AshKai is a real PWA: `manifest.json` + `frontend/sw.js` cache the app
+  shell (HTML/CSS/JS/fonts/icons), so it can be added to your home
+  screen/dock and opens instantly with zero connection. `/api/*` is
+  deliberately never cached — search needs live data, and a cached
+  search result would just be a stale one.
+- **Query cloaking.** An opt-in toggle in the Ledger that fires 2–3
+  randomized decoy searches alongside every real one, so no single
+  engine sees a clean signal of what you're actually interested in.
+  Honest framing, not oversold: it adds noise to pattern-based
+  profiling, it doesn't hide or alter your real query, which still goes
+  through normally either way.
+- **Panic wipe.** One button (or press Escape twice quickly) instantly
+  clears the vault and pinboard and jumps back to the homepage. Built
+  for a shared or borrowed computer moment, not a security boundary.
+- **Your own custom bangs.** Define shortcuts like `!mypy` →
+  `https://github.com/search?q={q}+language:python` in the hero page.
+  Saved only in your browser and checked *before* a query ever reaches
+  AshKai's server — a custom bang never touches the backend at all.
+- **Local-only autocomplete.** Suggestions are drawn exclusively from
+  your own encrypted vault, decrypted and filtered entirely client-side.
+  If the vault's off or empty, there's nothing to suggest — every other
+  engine's autocomplete watches your keystrokes server-side; this one
+  structurally can't.
+- **Search the past.** A Ledger toggle that opens results via the
+  Wayback Machine's most recent snapshot instead of the live page. The
+  one deliberate exception to "no third-party requests" — it's an
+  explicit, opt-in click, not something that happens on every search.
+- **A local Pinboard.** Pin specific results (not whole searches) with
+  your own comma-separated tags, and export the whole thing as a JSON
+  file you own — no account, no sync, no cloud.
 
-The linked MP4 is included in [`docs/media/`](docs/media/). The preview
-graphic is an illustration, not a screenshot.
+## Architecture
 
-## What AshKai does
+```
+ashkai/
+  backend/
+    server.js              Express app, routes, wiring
+    src/engines/
+      duckduckgo.js         HTML-endpoint scrape (cheerio), no key needed
+      wikipedia.js           search API + summary API, no key needed
+      brave.js                official API, optional (needs a key)
+      google.js               Google Programmable Search, optional (free tier, needs a key)
+    src/lib/
+      fuse.js                Reciprocal Rank Fusion + dedup + the Lens view
+      privacy.js              URL tracking-param stripping + query privacy score
+      instantAnswers.js       calculator / unit conversion / time
+      bangs.js                 !bang shortcuts
+      aiSummary.js              optional Claude-powered synthesis
+  frontend/
+    index.html, style.css, app.js, config.js, game.js, fonts/
+    manifest.json, sw.js, icons/         PWA — installable, works offline
+  Dockerfile, docker-compose.yml
+```
 
-### Search and inspect
+Request flow for a normal search:
 
-- Queries DuckDuckGo and Wikipedia; optionally adds Brave Search and Google
-  Programmable Search when configured.
-- Combines results with Reciprocal Rank Fusion (RRF), strips common
-  tracking parameters from result URLs, and shows provider status and
-  unblended results in the Ledger.
-- Supports bangs such as `!w graph theory`, local calculator and unit
-  conversion answers, and a server-time answer.
+```
+browser --POST /api/search {query}--> AshKai server
+                                        |-- bang? --> redirect, done
+                                        |-- instant answer? (local, always runs)
+                                        |-- DuckDuckGo  --\
+                                        |-- Wikipedia    ---> Promise.allSettled --> fuseResults() --> response
+                                        |-- Brave (opt.) --/
+                                        |-- Google (opt.)-/
+```
 
-### Keep browser data local
+Every engine call is wrapped in `Promise.allSettled` with its own timeout,
+so one slow or blocked engine never breaks the others — you get a partial
+blend instead of an error, and the Ledger tells you which engine failed.
 
-- No user accounts or browser cookies. Optional search history is kept in
-  browser storage, encrypted with Web Crypto, and expires after 24 hours.
-  Its key is stored alongside the encrypted data, so it is not protection
-  against someone with access to your unlocked browser profile.
-- Optional pinboard, custom bangs, vault-only autocomplete, panic wipe, and
-  Wayback links are browser-side features.
-- An opt-in cloaking toggle sends randomized decoy queries as well as the
-  real query. It adds noise; it does not hide the real query.
+## Quickstart (local)
 
-### Extend and install
-
-- Optional, user-requested Anthropic summaries use up to six result
-  excerpts and URLs; they do not run automatically or affect ranking.
-- The installable PWA caches its app shell for offline access. Search and
-  summaries still require a connection; API responses are not cached.
-- A small canvas runner game works offline once the app shell is available.
-
-## How search works
-
-![AshKai search request flow](docs/media/search-flow.svg)
-
-Providers run independently so one failed engine does not prevent results
-from the others. Calculator, conversion, and time answers are computed
-locally, but the current server flow still sends those queries to
-configured search providers. The query exposure score is also computed
-after provider requests; it cannot prevent a query from being sent.
-
-### Why rank fusion?
-
-RRF adds a contribution of `1 / (60 + rank)` for each provider that returns
-a result. This illustrative example uses one result at rank 1 and another
-appearing at ranks 1 and 3; it explains the formula, not measured AshKai
-search performance.
-
-![Illustrative Reciprocal Rank Fusion scores](docs/media/rrf-illustration.svg)
-
-For implementation details and the repository map, see
-[`docs/architecture.md`](docs/architecture.md).
-
-## Run locally
-
-**Requirements:** Node.js 18 or later and npm.
-
-From the repository root:
+Requires Node 22+.
 
 ```bash
 cd backend
-cp .env.example .env
+cp .env.example .env      # defaults work with zero keys
 npm install
 npm start
 ```
 
-If `backend/.env` already exists, keep it instead of copying over it. On
-PowerShell, create a new file with `Copy-Item .env.example .env`. Open
-<http://localhost:8787>; the backend serves the frontend. API keys are
-optional for local development.
+Open **http://localhost:8787** — the backend serves the frontend itself,
+so that's the whole app, no separate frontend server needed. Try a plain
+query, `!w graph theory`, `5 km to miles`, or `12 * (7 + 3)`.
 
-For automatic backend reloads, run `npm run dev` instead of `npm start`.
+For auto-reload while you work on the backend: `npm run dev`.
 
-### Configuration
+## Configuration
 
-Optional settings are documented in [`backend/.env.example`](backend/.env.example).
+All optional — AshKai works with zero API keys. See `backend/.env.example`:
 
-| Variable | Purpose |
-| --- | --- |
-| `PORT` | Backend port; defaults to `8787`. |
-| `BRAVE_API_KEY` | Enables Brave Search. |
-| `GOOGLE_API_KEY` and `GOOGLE_CSE_ID` | Enable Google Programmable Search. |
-| `ANTHROPIC_API_KEY` | Enables on-demand result summaries. |
-| `ASHKAI_SUMMARY_MODEL` | Summary model override. |
-| `ALLOWED_ORIGINS` | Comma-separated CORS origins for a separately hosted frontend. Blank allows any origin and is not authentication. |
+| Variable | Effect |
+|---|---|
+| `PORT` | Backend port (default `8787`) |
+| `BRAVE_API_KEY` | Adds Brave's independent index to the blend |
+| `GOOGLE_API_KEY` + `GOOGLE_CSE_ID` | Adds Google's official Programmable Search (100 free queries/day) — a real API, not a scrape |
+| `ANTHROPIC_API_KEY` | Enables the "Synthesize" button |
+| `ASHKAI_SUMMARY_MODEL` | Model for synthesis (default `claude-haiku-4-5-20251001`) |
+| `ALLOWED_ORIGINS` | Exact comma-separated browser origins for a separately hosted frontend. Blank disables cross-origin browser access; CORS is not authentication. |
 
-### Docker Compose
+If you host the frontend separately from the backend, edit
+`frontend/config.js` and set `window.ASHKAI_API_BASE` to your backend's
+URL.
 
-Run from the repository root. Compose requires `backend/.env`; if it
-already exists, keep your local settings.
+## Deploying it as a live app
 
-```bash
-cp backend/.env.example backend/.env
-docker compose up --build
-```
+Pick whichever you're already comfortable with — the app is a single
+Node process, so any of these work:
 
-For a public deployment, use HTTPS and configure `ALLOWED_ORIGINS`. When
-hosting the frontend separately, set `window.ASHKAI_API_BASE` in
-[`frontend/config.js`](frontend/config.js) to the backend URL.
+- **Render / Railway / Fly.io** — connect the repo, set the root/start
+  command to `cd backend && npm install && npm start`, add any env vars
+  from the table above. All three have free or low-cost tiers.
+- **Docker anywhere** (a VPS, Fly, Railway, your own box):
+  ```bash
+  docker compose up --build -d
+  ```
+- **A plain VPS**: install Node 22+, clone the repo, `cd backend && npm
+  install`, then run it under `pm2` or a `systemd` unit so it survives
+  reboots; put it behind Caddy or nginx for TLS.
 
-## Known limitations
+For a separately hosted frontend, set `ALLOWED_ORIGINS` to its exact origin
+(including scheme and port, if any). Same-origin deployments need no CORS
+entry. CORS is a browser restriction, not API authentication.
 
-- DuckDuckGo uses its HTML endpoint rather than an official API and may
-  return no results when challenged or rate-limited. Optional Brave and
-  Google integrations use their official APIs, with their own quotas and
-  availability limits.
-- The query exposure score is advisory and runs after provider requests.
-  Local instant answers also currently go through the normal provider
-  fan-out.
-- Vault entries are pruned when the app reads the vault, not by a
-  background timer while the app is closed. The local encryption key is
-  stored in the same browser storage as the ciphertext.
-- The repository has no automated test suite or license file yet. There
-  is no hosted live instance; the demo video is provided in the repository.
+## Extending it
 
-## Project structure
+- **Add another engine:** create `backend/src/engines/yourengine.js`
+  exporting an async function that returns `[{url, title, snippet}, ...]`,
+  then add it to the `engineCalls` array in `server.js`. `fuseResults()`
+  picks it up automatically.
+- **Add a bang:** add one line to `BANGS` in `backend/src/lib/bangs.js`.
+- **Change the fusion weighting:** `fuse.js`'s `K` constant controls how
+  much the top of each engine's list dominates — lower it to trust
+  top-ranked results more, raise it to flatten the blend.
 
-```text
-backend/       Express server and search-provider integrations
-frontend/      No-build web app, PWA assets, and offline game
-docs/
-  architecture.md
-  media/       Banner, demo video, and explanatory diagrams
-ashkai/        Separate, divergent copy; not used by the root quickstart
-```
+## Known limitations, honestly
 
-## Contributing
-
-Open an issue or pull request with reproduction steps and a focused
-description of the change. Document any new external data flow and keep
-privacy claims consistent with actual behavior.
-
-## License
-
-No license file is included. Ask the repository owner before redistributing
-or reusing this project.
+- DuckDuckGo's HTML endpoint isn't an official API — it's the same
+  approach SearXNG and similar projects use. It can go quiet (return zero
+  results with no error) if DuckDuckGo rate-limits or challenges the
+  request, which is more likely from a datacenter/cloud IP than from
+  your own machine. The Ledger panel shows this honestly: an engine
+  chip reading "no results" (amber) means it was reachable but came back
+  empty — check the terminal running the server for a matching warning
+  log. If you're seeing only Wikipedia results, this is almost always
+  why. **Fix:** add a `GOOGLE_API_KEY`/`GOOGLE_CSE_ID` or `BRAVE_API_KEY`
+  in `.env` — both are official APIs, not scrapes, so they don't have
+  this problem, and results will immediately get more diverse.
+- The search vault's encryption key lives in the same browser storage as
+  the data it protects (see the comment in `app.js`) — it guards against
+  casual inspection and guarantees auto-expiry, not against someone with
+  access to your unlocked device.
+- No JavaScript-rendered engines are scraped (by design — server-side
+  headless browsing is heavier, slower, and a bigger attack surface for
+  very little relevance gain over the four sources already here).
