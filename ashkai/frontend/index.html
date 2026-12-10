@@ -2,9 +2,16 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>AshKai — search that doesn't watch you back</title>
-<meta name="description" content="AshKai is a private meta-search engine: no logs, no cookies, no profiling. Blends independent engines, shows its own privacy math, and never phones home." />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>AshKai — private meta-search</title>
+<meta name="description" content="AshKai is a self-hostable meta-search app that blends independent providers and shows how results are ranked." />
+<link rel="manifest" href="manifest.json" />
+<link rel="search" type="application/opensearchdescription+xml" title="AshKai" href="/opensearch.xml" />
+<meta name="theme-color" content="#000000" />
+<link rel="icon" href="icons/favicon-48.png" type="image/png" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -15,10 +22,13 @@
     <div class="wordmark" id="hero-wordmark"><span id="hero-wm-a"></span><span class="dot" id="hero-wm-dot"></span><span id="hero-wm-b"></span><span class="cursor" id="hero-wm-cursor" hidden>_</span></div>
     <p class="lede" id="hero-lede"></p>
     <div id="hero-reveal" class="hero-reveal">
-      <form class="searchbar" id="hero-form">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="hero-input" type="text" placeholder="search_ or try !w, !gh, 5 km to miles" autocomplete="off" />
-      </form>
+      <div class="search-wrap">
+        <form class="searchbar" id="hero-form">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="hero-input" type="text" placeholder="search_ or try !w, !gh, 5 km to miles" autocomplete="off" />
+        </form>
+        <div class="autocomplete" id="hero-autocomplete" hidden></div>
+      </div>
       <div class="hero-hints">
         <span><code>!w</code> Wikipedia</span>
         <span><code>!gh</code> GitHub</span>
@@ -27,10 +37,23 @@
         <span><code>5 km to miles</code> unit convert</span>
       </div>
 
+      <div class="bang-panel">
+        <button type="button" class="bang-toggle" id="bang-toggle">+ custom bangs</button>
+        <div class="bang-body" id="bang-body" hidden>
+          <p class="bang-note">Your own shortcuts — e.g. <code>mypy</code> for a GitHub Python search. Saved only in this browser, checked before your query ever leaves it.</p>
+          <form class="bang-form" id="bang-form">
+            <input id="bang-name" placeholder="shorthand, e.g. mypy" autocomplete="off" />
+            <input id="bang-url" placeholder="URL template with {q}, e.g. https://github.com/search?q={q}+language:python" autocomplete="off" />
+            <button type="submit">add</button>
+          </form>
+          <div id="bang-list" class="bang-list"></div>
+        </div>
+      </div>
+
       <div class="hero-principles">
         <div>
-          <h3>Nothing kept</h3>
-          <p>No query logs, no cookies, no account. The privacy score and search vault below run entirely in your browser.</p>
+          <h3>No query logs</h3>
+          <p>No AshKai query logs, browser cookies, or account. Searches are sent to enabled providers; the optional vault stays in this browser.</p>
         </div>
         <div>
           <h3>Independent, blended</h3>
@@ -48,11 +71,14 @@
   <div id="app" hidden>
     <div class="topbar">
       <a href="/" class="wordmark" id="home-link">Ash<span class="dot">_</span>Kai<span class="cursor">_</span></a>
-      <form class="searchbar" id="top-form">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
-        <input id="top-input" type="text" autocomplete="off" />
-        <button class="searchbar-submit" type="submit">Search</button>
-      </form>
+      <div class="search-wrap">
+        <form class="searchbar" id="top-form">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="top-input" type="text" autocomplete="off" />
+          <button class="searchbar-submit" type="submit">Search</button>
+        </form>
+        <div class="autocomplete" id="top-autocomplete" hidden></div>
+      </div>
     </div>
 
     <div id="results-layout" class="results-layout">
@@ -73,6 +99,14 @@
         </div>
 
         <div class="ledger-section">
+          <div class="ledger-section-title">Query cloaking</div>
+          <div class="vault-toggle">
+            <span>Bury real searches in decoy noise<small>Sends 2&ndash;3 randomized decoy searches alongside every real one.</small></span>
+            <button id="cloak-switch" class="switch" type="button" aria-pressed="false"></button>
+          </div>
+        </div>
+
+        <div class="ledger-section">
           <div class="ledger-section-title">Engines this search</div>
           <div id="engine-chips" class="engine-chip-row"></div>
         </div>
@@ -89,24 +123,49 @@
         </div>
 
         <div class="ledger-section">
+          <div class="ledger-section-title">Search the past</div>
+          <div class="vault-toggle">
+            <span>Open results via Wayback Machine<small>Snapshot instead of the live page, when one exists.</small></span>
+            <button id="wayback-switch" class="switch" type="button" aria-pressed="false"></button>
+          </div>
+        </div>
+
+        <div class="ledger-section">
+          <div class="ledger-section-title">Pinboard</div>
+          <div id="pinboard-list" class="vault-list"></div>
+          <button id="pinboard-export" class="synth-btn pinboard-export-btn" type="button">Export pinboard (.json)</button>
+        </div>
+
+        <div class="ledger-section">
           <div class="ledger-section-title">Local search vault</div>
           <div class="vault-toggle">
             <span>Remember searches on this device<small>Encrypted client-side, never sent anywhere. Off by default.</small></span>
             <button id="vault-switch" class="switch" type="button" aria-pressed="false"></button>
           </div>
           <div id="vault-list" class="vault-list"></div>
+          <button id="panic-btn" class="panic-btn" type="button" title="Also triggers on Esc Esc">Panic wipe</button>
         </div>
       </aside>
     </div>
   </div>
 
+  <section class="game-section" id="game-section">
+    <div class="game-header">
+      <span class="game-title">$ offline_runner</span>
+      <span class="game-hint" id="game-hint">SPACE / TAP to jump &middot; &darr; to duck &middot; works with zero connection</span>
+      <span class="game-score" id="game-score">SCORE 00000&nbsp;&nbsp;&nbsp;HI 00000</span>
+    </div>
+    <canvas id="game-canvas" height="140" aria-label="AshKai offline runner mini-game"></canvas>
+  </section>
+
   <footer class="foot">
-    <span>AshKai — no logs, no cookies, no third-party requests.</span>
+    <span>No AshKai query logs or browser cookies. Searches go to enabled providers through this server.</span>
     <span id="build-tag">self-hosted instance</span>
   </footer>
 </div>
 
 <script src="config.js"></script>
 <script src="app.js"></script>
+<script src="game.js"></script>
 </body>
 </html>

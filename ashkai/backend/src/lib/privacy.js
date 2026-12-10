@@ -7,7 +7,8 @@
 //   2. Give the user a plain-English "privacy score" for their own query,
 //      flagging patterns that would identify them if sent to a logging
 //      search engine directly (emails, phone numbers, full names + city,
-//      etc.) — purely local, advisory, never stored.
+//      etc.) — advisory, never stored. This does not block the upstream
+//      provider requests made by the server before scoring.
 
 const TRACKING_PARAM_PATTERNS = [
   /^utm_/i,
@@ -76,8 +77,9 @@ export function scoreQueryPrivacy(query) {
  *  of anything containing a query. AshKai keeps no request logs, no query
  *  logs, and no cookies. */
 export function noTrackMiddleware(req, res, next) {
-  req.headers["x-forwarded-for"] = undefined;
-  req.headers["x-real-ip"] = undefined;
+  // NOTE: do not blank x-forwarded-for here. Behind a host's proxy the rate
+  // limiter needs it to tell visitors apart; it is only held in memory for the
+  // 60s limiter window and is never logged or stored.
   res.setHeader("Cache-Control", "no-store");
   res.removeHeader("X-Powered-By");
   next();
