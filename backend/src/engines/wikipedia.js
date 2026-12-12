@@ -16,7 +16,7 @@ export async function searchWikipedia(query, { timeoutMs = 5000 } = {}) {
     }).toString();
 
     const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`Wikipedia returned ${res.status}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
     return (data?.query?.search || []).map((item) => ({

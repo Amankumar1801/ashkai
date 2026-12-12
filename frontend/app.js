@@ -259,14 +259,6 @@
     (el.app.hidden ? el.heroInput : el.topInput).focus();
   });
 
-  function postSearch(query) {
-    return fetch(`${API_BASE}/api/search`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ query }),
-    });
-  }
-
   async function runQuery(query, { pushHistory }) {
     showApp(query);
     if (pushHistory) {
@@ -288,7 +280,11 @@
 
     let data;
     try {
-      const res = await postSearch(query);
+      const res = await fetch(`${API_BASE}/api/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ q: query }),
+      });
       data = await res.json();
       if (!res.ok) throw new Error(data.error || `Server returned ${res.status}`);
     } catch (err) {
@@ -337,7 +333,11 @@
       let q = DECOY_QUERIES[Math.floor(Math.random() * DECOY_QUERIES.length)];
       if (used.has(q)) continue;
       used.add(q);
-      postSearch(q).catch(() => {});
+      fetch(`${API_BASE}/api/search`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ q }),
+      }).catch(() => {});
     }
   }
 

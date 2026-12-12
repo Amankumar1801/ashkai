@@ -17,7 +17,7 @@ export async function searchBrave(query, apiKey, { timeoutMs = 5000 } = {}) {
       signal: controller.signal,
       headers: { Accept: "application/json", "X-Subscription-Token": apiKey },
     });
-    if (!res.ok) throw new Error(`Brave returned ${res.status}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
     return (data?.web?.results || []).map((r) => ({
@@ -25,8 +25,6 @@ export async function searchBrave(query, apiKey, { timeoutMs = 5000 } = {}) {
       title: r.title,
       snippet: (r.description || "").replace(/<[^>]+>/g, ""),
     }));
-  } catch {
-    return []; // fail open — never let one engine's outage break the blend
   } finally {
     clearTimeout(timeout);
   }

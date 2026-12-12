@@ -10,6 +10,7 @@ RUN cd backend && npm ci --omit=dev
 COPY backend ./backend
 COPY frontend ./frontend
 
+ENV NODE_ENV=production
 ENV PORT=8787
 EXPOSE 8787
 

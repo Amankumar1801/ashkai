@@ -19,7 +19,7 @@ export async function searchGoogle(query, apiKey, cx, { timeoutMs = 5000 } = {})
     url.searchParams.set("num", "10");
 
     const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`Google CSE returned ${res.status}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
 
     return (data.items || []).map((item) => ({
@@ -27,8 +27,6 @@ export async function searchGoogle(query, apiKey, cx, { timeoutMs = 5000 } = {})
       title: item.title,
       snippet: item.snippet || "",
     }));
-  } catch {
-    return []; // fail open — never let one engine's outage break the blend
   } finally {
     clearTimeout(timeout);
   }

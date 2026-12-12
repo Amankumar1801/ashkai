@@ -13,13 +13,12 @@ and no framework.
 
 ## What it has that a private search engine should have
 
-- **No logs.** The server logs method/path/status/timing only — never the
-  query string, never an IP (`X-Forwarded-For` / `X-Real-IP` are stripped
-  before any route handler runs).
+- **No query logs.** The server logs method/path/status/timing only — never
+  the search text or client IP. Proxy IP headers are used in memory for
+  rate limiting and are not written to logs.
 - **No cookies, no accounts, no tracking.**
-- **Server-side fetch, rotating User-Agent.** Your browser never talks to
-  DuckDuckGo, Wikipedia, Brave, or Google directly — AshKai's server does, so
-  upstream engines see AshKai's IP, not yours.
+- **Server-side search.** Your browser never queries search providers
+  directly — AshKai's server does, so providers see the server's IP, not yours.
 - **Tracking-parameter stripping.** `utm_*`, `fbclid`, `gclid`, `msclkid`
   and similar are stripped from every result URL before you see it.
 - **Rate limiting** on both API routes, to keep one client from hammering
@@ -107,10 +106,9 @@ ashkai/
   backend/
     server.js              Express app, routes, wiring
     src/engines/
-      duckduckgo.js         HTML-endpoint scrape (cheerio), no key needed
-      wikipedia.js           search API + summary API, no key needed
-      brave.js                official API, optional (needs a key)
-      google.js               Google Programmable Search, optional (free tier, needs a key)
+      duckduckgo.js, wikipedia.js, mojeek.js
+      marginalia.js, hackernews.js, stackexchange.js, github.js
+      brave.js, google.js    optional APIs (keys required)
     src/lib/
       fuse.js                Reciprocal Rank Fusion + dedup + the Lens view
       privacy.js              URL tracking-param stripping + query privacy score
@@ -126,13 +124,11 @@ ashkai/
 Request flow for a normal search:
 
 ```
-browser --POST /api/search {query}--> AshKai server
+browser --POST /api/search {q}--> AshKai server
                                         |-- bang? --> redirect, done
                                         |-- instant answer? (local, always runs)
-                                        |-- DuckDuckGo  --\
-                                        |-- Wikipedia    ---> Promise.allSettled --> fuseResults() --> response
-                                        |-- Brave (opt.) --/
-                                        |-- Google (opt.)-/
+                                        |-- 7 key-free engines --\
+                                        |-- Brave / Google (opt.) ---> Promise.allSettled --> fuse --> response
 ```
 
 Every engine call is wrapped in `Promise.allSettled` with its own timeout,
@@ -146,7 +142,7 @@ Requires Node 22+.
 ```bash
 cd backend
 cp .env.example .env      # defaults work with zero keys
-npm install
+npm ci
 npm start
 ```
 
@@ -167,7 +163,12 @@ All optional — AshKai works with zero API keys. See `backend/.env.example`:
 | `GOOGLE_API_KEY` + `GOOGLE_CSE_ID` | Adds Google's official Programmable Search (100 free queries/day) — a real API, not a scrape |
 | `ANTHROPIC_API_KEY` | Enables the "Synthesize" button |
 | `ASHKAI_SUMMARY_MODEL` | Model for synthesis (default `claude-haiku-4-5-20251001`) |
-| `ALLOWED_ORIGINS` | Exact comma-separated browser origins for a separately hosted frontend. Blank disables cross-origin browser access; CORS is not authentication. |
+| `NODE_ENV` | Set to `production` for public deployments |
+| `ALLOWED_ORIGINS` | Exact comma-separated browser origins for a separately hosted frontend. In production, blank disables cross-origin browser access; CORS is not authentication. |
+| `ASHKAI_DISABLE_ENGINES` | Optional comma-separated list of engines to disable |
+
+DuckDuckGo, Wikipedia, Mojeek, Marginalia, Hacker News, Stack Exchange, and
+GitHub search work without provider API keys. Brave and Google are optional.
 
 If you host the frontend separately from the backend, edit
 `frontend/config.js` and set `window.ASHKAI_API_BASE` to your backend's
@@ -179,14 +180,15 @@ Pick whichever you're already comfortable with — the app is a single
 Node process, so any of these work:
 
 - **Render / Railway / Fly.io** — connect the repo, set the root/start
-  command to `cd backend && npm install && npm start`, add any env vars
-  from the table above. All three have free or low-cost tiers.
+  command to `cd backend && npm ci && npm start`, set `NODE_ENV=production`,
+  and add any required secrets as environment variables. All three have free
+  or low-cost tiers.
 - **Docker anywhere** (a VPS, Fly, Railway, your own box):
   ```bash
   docker compose up --build -d
   ```
 - **A plain VPS**: install Node 22+, clone the repo, `cd backend && npm
-  install`, then run it under `pm2` or a `systemd` unit so it survives
+  ci`, set `NODE_ENV=production`, then run it under `pm2` or a `systemd` unit so it survives
   reboots; put it behind Caddy or nginx for TLS.
 
 For a separately hosted frontend, set `ALLOWED_ORIGINS` to its exact origin
@@ -223,4 +225,4 @@ entry. CORS is a browser restriction, not API authentication.
   access to your unlocked device.
 - No JavaScript-rendered engines are scraped (by design — server-side
   headless browsing is heavier, slower, and a bigger attack surface for
-  very little relevance gain over the four sources already here).
+  little relevance gain over the nine sources already available).

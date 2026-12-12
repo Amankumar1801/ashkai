@@ -4,7 +4,7 @@
 // cached: search results need to be live, and caching them would mean
 // silently serving stale answers, which is worse than an honest "can't
 // reach the backend" message.
-const CACHE_VERSION = "ashkai-shell-v2";
+const CACHE_VERSION = "ashkai-shell-v3";
 
 const SHELL_ASSETS = [
   "/",

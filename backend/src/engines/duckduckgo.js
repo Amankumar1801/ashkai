@@ -16,7 +16,64 @@ const USER_AGENTS = [
 ];
 const pickUA = () => USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)];
 
+const LITE = "https://lite.duckduckgo.com/lite/";
+
+/** Fallback endpoint with simpler markup; sometimes works when /html is challenged. */
+export function parseLite(html) {
+  const $ = cheerio.load(html);
+  const out = [];
+  $("a.result-link").each((_, a) => {
+    let href = $(a).attr("href") || "";
+    const title = $(a).text().trim();
+    if (href.startsWith("//")) href = "https:" + href;
+    try {
+      const u = new URL(href);
+      const real = u.searchParams.get("uddg");
+      if (real) href = real;
+    } catch { /* keep */ }
+    if (!title || !/^https?:\/\//i.test(href)) return;
+    const snippet = $(a).closest("tr").next().find("td.result-snippet").text().trim();
+    out.push({ url: cleanUrl(href), title, snippet });
+  });
+  return out;
+}
+
+async function searchLite(query, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(LITE, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", "User-Agent": pickUA(), Referer: "https://lite.duckduckgo.com/" },
+      body: new URLSearchParams({ q: query }),
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return parseLite(await res.text());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function searchDuckDuckGo(query, { timeoutMs = 6000 } = {}) {
+  let primaryError = null;
+  try {
+    const r = await searchDuckDuckGoHtml(query, { timeoutMs });
+    if (r.length) return r;
+  } catch (e) {
+    primaryError = e;
+  }
+  try {
+    const r = await searchLite(query, timeoutMs);
+    if (r.length) return r;
+  } catch (e) {
+    if (!primaryError) primaryError = e;
+  }
+  if (primaryError) throw primaryError;
+  throw new Error("blocked or challenged (0 results)");
+}
+
+async function searchDuckDuckGoHtml(query, { timeoutMs = 6000 } = {}) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -37,7 +94,7 @@ export async function searchDuckDuckGo(query, { timeoutMs = 6000 } = {}) {
       body: new URLSearchParams({ q: query }),
       signal: controller.signal,
     });
-    if (!res.ok) throw new Error(`DuckDuckGo returned ${res.status}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
     const html = await res.text();
     const $ = cheerio.load(html);
